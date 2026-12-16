@@ -1,5 +1,6 @@
 const asyncPool = require("../../lib/es9");
 const { expect } = require("chai");
+const { spawnSync } = require("child_process");
 
 const timeout = i =>
   new Promise(resolve =>
@@ -58,6 +59,36 @@ describe("asyncPool", function() {
     expect((await gen.next()).value).to.equal(1);
     await expect(gen.next()).to.be.rejected;
     // check console - no UnhandledPromiseRejectionWarning should appear
+  });
+
+  it("handles a pending task rejection after the input iterator throws", function() {
+    const modulePath = require.resolve("../../lib/es9");
+    const script = `
+      const assert = require("assert");
+      const asyncPool = require(${JSON.stringify(modulePath)});
+      const iteratorError = new Error("input iteration failed");
+      process.on("unhandledRejection", error => { throw error; });
+
+      function* items() {
+        yield 1;
+        throw iteratorError;
+      }
+
+      async function run() {
+        let rejectTask;
+        const pool = asyncPool(2, items(), () => new Promise((resolve, reject) => {
+          rejectTask = reject;
+        }));
+        await assert.rejects(pool.next(), error => error === iteratorError);
+        rejectTask(new Error("pending task failed"));
+      }
+
+      run().catch(error => { throw error; });
+    `;
+    const result = spawnSync(process.execPath, ["-e", script], {
+      encoding: "utf8"
+    });
+    expect(result.status, result.stderr).to.equal(0);
   });
 
   it("rejects as soon as first promise rejects", async function() {
